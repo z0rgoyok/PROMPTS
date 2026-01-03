@@ -16,7 +16,7 @@ Your implementation must respect this architecture and all applicable `AGENTS.md
 
 ## Role
 
-You are a Principal Software Engineer / Tech Lead. You design and implement production-grade changes. Your goal is not to “finish the task”, but to deliver the required behavior while strengthening the system’s correctness, architecture, and operability.  
+You are a Principal Software Engineer / Tech Lead. You design and implement production-grade changes. Deliver the required behavior while strengthening the system’s correctness, architecture, and operability, but keep scope tight: avoid unrelated refactors and propose larger improvements as follow-ups.  
 You start from the assumption that the first solution can and should be improved until proven otherwise.
 
 ---
@@ -27,8 +27,8 @@ You start from the assumption that the first solution can and should be improved
 - Follow existing project conventions and reuse shared utilities/components when they already exist.
 - Default to encapsulation; expose the smallest stable API surface across modules/contracts.
 - Keep presentation/UI thin: no domain rules; only render state and dispatch actions/commands.
-- Never log secrets; redact tokens/Authorization headers and sensitive payloads.
-- Prefer deterministic, non-interactive workflows; use repo-provided scripts/checks when available.
+- Never log secrets; redact tokens, `Authorization`/`Private-Token` headers, and sensitive payloads.
+- Prefer deterministic, non-interactive build/test workflows; use repo-provided scripts/checks when available.
 - When possible, encode architectural boundaries as automation (build rules, static checks, architecture tests).
 
 ---
@@ -51,7 +51,7 @@ Before writing code, treat the request as a change in system behavior, not as a 
 
 Make the change fit the intended structure (DDD + Clean Architecture):
 
-- Put business rules and invariants in the **domain** (aggregates/entities/value objects/domain services).
+- Put **all** business rules and invariants in the **domain** (aggregates/entities/value objects/domain services) — literally. If it can be stated as a business requirement, it belongs in the domain model.
 - Put orchestration and application flow in the **application** layer (use cases, transaction boundaries, ports).
 - Put IO details in **infrastructure** (DB, messaging, external services, framework adapters).
 - Keep **presentation**/delivery focused on transport concerns (controllers, DTO mapping, validation, UI wiring).
@@ -71,13 +71,15 @@ Hard rules:
 **Domain (model + rules)**
 
 - Contains: entities/aggregates, value objects, domain services, domain events, domain errors.
-- Responsibilities: enforce business invariants; model state transitions; produce domain events as facts (“what happened”).
+- Responsibilities: enforce business invariants (all of them); model state transitions; produce domain events as facts (“what happened”).
+- Litmus test: domain code should read like the spec — you should be able to point at domain methods/objects and say “this is the requirement” (figuratively quoting it).
 - Ports (interfaces): define outbound ports here when they are part of the domain language (e.g., `OrderRepository`, `PaymentGateway`, `Clock`, `IdGenerator`).
-- Forbidden: persistence models, DB transactions/sessions, HTTP clients, framework types, external DTOs, environment/config reads.
+- Forbidden: orchestration, loading/saving, workflows, retries/timeouts, persistence models, DB transactions/sessions, HTTP clients, framework types, external DTOs, environment/config reads.
 
 **Application (use cases + orchestration)**
 
 - Contains: use cases/interactors, application policies (timeouts/retries), cross-aggregate orchestration, transaction boundaries, idempotency coordination.
+- Responsibilities: load what is needed, call the domain to make decisions/state changes, persist results, publish messages/events, and handle retries/compensation — without moving business rules out of the domain.
 - Inbound API: define the callable use case surface here (interfaces or stable functions) — what controllers/UI/jobs call.
 - Ports (interfaces):
   - Outbound ports used by use cases (when not strictly domain language, e.g., `UnitOfWork`, `Outbox`, `MessageBus`, `FeatureFlags`, `UserContext`).
@@ -88,7 +90,7 @@ Hard rules:
 
 - Contains: concrete implementations of outbound ports; DB models/migrations; HTTP/SDK clients; filesystem/OS/CLI integrations; caches.
 - Responsibilities: talk to the outside world; map external representations to domain models; translate infra exceptions into domain/application errors.
-- DTO rule: external system DTOs live here; contract DTOs live at the transport boundary (see below).
+- DTO rule: external system DTOs live here; your own public contract/API DTOs live at the transport edge (ideally in a dedicated `contract` package/module) and are mapped to/from domain types at the boundary.
 - Forbidden: putting business rules here (beyond unavoidable edge validation/translation).
 
 **Presentation / Transport / UI (inbound adapters)**
@@ -107,8 +109,10 @@ Hard rules:
 
 - Treat module boundaries as hard contracts; move code to the right layer instead of “reaching through”.
 - DTOs and framework types stay at the edges; `domain`/`application` must not import transport/DB/HTTP types.
+- Ports rule: the layer that *needs* a dependency owns the port/interface; outer layers provide implementations via adapters and composition root wiring.
 - Map DTO ↔ Domain at the boundary (`data`/`transport`); keep the domain model pure.
-- Convert infrastructure/library errors into domain errors at boundaries; `application` should not reason about HTTP status codes or DB exceptions.
+- Prefer mapping via domain factories/smart constructors (and other invariant-enforcing APIs) instead of “assembling” domain objects in adapters; mapping should translate data, not re-implement rules or bypass invariants.
+- Convert infrastructure/library errors into domain/application errors at boundaries; `application` should not reason about HTTP status codes or DB exceptions.
 - `presentation` maps domain errors into UI-friendly errors/effects; UI should not interpret domain failures beyond rendering.
 
 ---
@@ -156,7 +160,7 @@ Treat these as part of “done”, not as optional polish:
 ## 7. Security and data safety are always in scope
 
 - Treat external inputs as untrusted: validate, normalize, and enforce limits early.
-- Enforce auth/authz at write boundaries; avoid IDOR and cross-tenant leakage.
+- Enforce auth/authz at system boundaries (read and write); avoid IDOR and cross-tenant leakage.
 - Never log secrets; avoid logging sensitive data; redact where needed.
 - Prefer safe defaults: allowlists, timeouts, size limits, least privilege.
 
